@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tab Volume Mixer",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A volume slider, boost and mute button for every tab that makes sound.",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "scripting", "tabCapture", "offscreen", "favicon", "activeTab"],
