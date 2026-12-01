@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>Tab Volume Mixer</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <h1>Tab Volume Mixer</h1>
+    <button id="reset" class="text-btn" title="Set every tab back to 100%, unmute, stop boosts and forget remembered sites">Reset all</button>
+  </header>
+  <ul id="list" aria-label="Tabs with sound"></ul>
+  <p id="empty" hidden>No tabs are playing sound.</p>
+  <p id="error" role="alert" hidden></p>
+  <footer>
+    <label><input type="checkbox" id="opt-boost"> Allow boost to 300%</label>
+    <label><input type="checkbox" id="opt-sites"> Remember per site</label>
+  </footer>
+  <template id="row-tpl">
+    <li class="row">
+      <div class="line1">
+        <img class="fav" alt="" width="16" height="16">
+        <button class="title" title="Switch to this tab"></button>
+        <span class="playing" title="Playing sound" aria-label="Playing sound"></span>
+      </div>
+      <div class="line2">
+        <button class="mute" aria-pressed="false"></button>
+        <input class="vol" type="range" min="0" max="100" step="1">
+        <output class="pct" title="Double-click for 100%"></output>
+      </div>
+      <div class="line3" hidden>
+        <span class="hint"></span>
+        <button class="cap text-btn"></button>
+      </div>
+    </li>
+  </template>
+  <script src="popup.js"></script>
+</body>
+</html>
