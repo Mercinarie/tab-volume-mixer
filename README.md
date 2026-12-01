@@ -102,9 +102,17 @@ Click **Stop** to end it.
   element is routed for boost, it stays routed. If the same element later
   switches to a cross-origin file without CORS, it goes silent. Reload the
   tab to fix it.
-- **Volume engine reaches audio from after it attached.** Web Audio graphs
-  built before the extension was attached (tabs open at install time) aren't
-  scaled until the tab reloads.
+- **Some audio set up before the extension attached is missed.** The
+  extension attaches late to tabs that were open when it was installed or
+  reloaded. It still finds `<audio>`/`<video>` already on those pages,
+  including inside open shadow roots, so a video that is already playing
+  follows the slider. It can't reach:
+  - Web Audio graphs built before it attached,
+  - media inside *closed* shadow roots created before it attached.
+
+  Reload the tab to fix either case.
+- **Updating the extension doesn't update open tabs.** After reloading the
+  extension, open tabs keep the old in-page engine until you reload them.
 - **Plugins and unusual audio paths are missed.** Audio from plugins or
   other paths that bypass `<audio>`/`<video>`/Web Audio can't be scaled
   without Full-tab boost. Mute always works.

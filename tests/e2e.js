@@ -145,6 +145,35 @@ async function main() {
 <script>document.getElementById('x1').play();</script>`,
     },
     '/quiet': { type: 'text/html', body: '<!doctype html><title>Quiet</title><p>no media' },
+    // Built like Rumble's player: the stream is fetched and played from a
+    // blob: URL (Rumble uses hls.js/MSE), the <video> sits in a web
+    // component's shadow root (open like Rumble's Lit components, or closed
+    // with ?mode=closed, the harder case), playback starts
+    // from the autoplay attribute, and the player never calls play() or sets
+    // the volume on its own after that. Rumble's player only sets the volume
+    // when the user touches its own control, so an element that is already
+    // playing when the engine attaches is never announced to it.
+    '/rumble': {
+      type: 'text/html',
+      body: `<!doctype html><title>Rumble-like player</title>
+<rum-like-player></rum-like-player>
+<script>
+  customElements.define('rum-like-player', class extends HTMLElement {
+    constructor() {
+      super();
+      const root = this.attachShadow({ mode: new URLSearchParams(location.search).get('mode') || 'closed' });
+      const v = document.createElement('video');
+      v.id = 'rv';
+      v.crossOrigin = 'anonymous';
+      v.playsInline = true;
+      v.loop = true;
+      v.autoplay = true;
+      root.appendChild(v);
+      fetch('/tone.wav').then((r) => r.blob()).then((b) => { v.src = URL.createObjectURL(b); });
+    }
+  });
+</script>`,
+    },
   });
   const A = `http://127.0.0.1:${a.address().port}`;
 
@@ -205,8 +234,9 @@ async function main() {
       };
       return { targetId, sessionId, evalIn };
     }
-    // A tab that is already open before the extension is installed.
+    // Tabs that are already open (and playing) before the extension is installed.
     const pre = await openPage(`${A}/?pre`);
+    const rumblePre = await openPage(`${A}/rumble?mode=open`);
 
     ({ id: extId } = await cdp.send('Extensions.loadUnpacked', { path: EXT_DIR }));
     check('extension loads unpacked', !!extId, extId);
@@ -252,7 +282,6 @@ async function main() {
     // Tabs open before install get the scripts from onInstalled.
     const preId = await tabIdFor(`${A}/?pre`);
     check('tab open before install gets scripts injected', await pre.evalIn(`typeof globalThis.__tvmDispose === 'function'`, true));
-    await pre.evalIn(`document.getElementById('a1').volume = 0.8`);
 
     // Popup page (opened as a tab so it can be driven)
     const popup = await openPage(`chrome-extension://${extId}/popup/popup.html`);
@@ -262,7 +291,34 @@ async function main() {
 
     await setSlider(preId, 50);
     await sleep(500);
-    check('tab open before install follows the slider', Math.round((await pre.evalIn(`document.getElementById('a1').volume`, true)) * 1000) / 1000 === 0.4);
+    check('tab open before install follows the slider', Math.round((await pre.evalIn(`document.getElementById('a1').volume`, true)) * 1000) / 1000 === 0.4,
+      await pre.evalIn(`document.getElementById('a1').volume`, true));
+
+    // Rumble-like player (closed shadow root, blob: source, autoplay, no
+    // play()/volume calls). chrome.dom.openOrClosedShadowRoot lets the
+    // isolated world reach into the closed root and read the real volume.
+    const rumbleVideo = `chrome.dom.openOrClosedShadowRoot(document.querySelector('rum-like-player')).getElementById('rv')`;
+    for (const [label, rp, url] of [
+      ['open shadow root, tab open before install', rumblePre, `${A}/rumble?mode=open`],
+      ['closed shadow root, opened after install', await openPage(`${A}/rumble?mode=closed`), `${A}/rumble?mode=closed`],
+    ]) {
+      const rid = await tabIdFor(url);
+      const state = await rp.evalIn(`(() => { const v = ${rumbleVideo}; return v.currentSrc.slice(0, 5) + ' paused=' + v.paused; })()`, true);
+      check(`rumble-like (${label}): blob video is playing`, /^blob: paused=false/.test(state), state);
+      await popup.evalIn('location.reload()');
+      await sleep(1000);
+      check(`rumble-like (${label}): listed in popup`, await popup.evalIn(`!!${rowSel(rid)}`));
+      await setSlider(rid, 30);
+      await sleep(600);
+      const real = await rp.evalIn(`${rumbleVideo}.volume`, true);
+      check(`rumble-like (${label}): slider 30% sets real volume 0.3`, round(real) === 0.3, real);
+      await setSlider(rid, 200);
+      await sleep(1200);
+      const routed = await rp.evalIn(`${rumbleVideo}.volume`, true);
+      const rst = await swEval(`(async () => (await chrome.storage.session.get('t${rid}'))['t${rid}'])()`);
+      check(`rumble-like (${label}): 200% boosts without being limited`, round(routed) === 1 && rst && rst.limited === false, `${routed} ${JSON.stringify(rst)}`);
+      await setSlider(rid, 100);
+    }
 
     await setSlider(tabId, 50);
     await sleep(600);

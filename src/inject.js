@@ -197,6 +197,10 @@
     return nativePlay.apply(this, arguments);
   };
 
+  // Media events don't bubble, and inside a shadow root they don't even reach
+  // the document (they aren't "composed"). So listen on the document and on
+  // every shadow root, including closed ones, which we record as they're made.
+  const MEDIA_EVENTS = ['play', 'playing', 'loadedmetadata', 'volumechange'];
   const onMediaEvent = (e) => {
     const t = e.target;
     if (t instanceof HTMLMediaElement) {
@@ -204,8 +208,66 @@
       if (e.type === 'playing' && !t.muted) reportMedia();
     }
   };
-  for (const type of ['play', 'playing', 'loadedmetadata', 'volumechange']) {
-    document.addEventListener(type, onMediaEvent, true);
+  const listenOn = (root) => {
+    for (const type of MEDIA_EVENTS) root.addEventListener(type, onMediaEvent, true);
+  };
+  listenOn(document);
+
+  const shadowRoots = new Set(); // WeakRef<ShadowRoot>
+  const seenRoots = new WeakSet();
+  const addRoot = (root) => {
+    if (!root || seenRoots.has(root)) return;
+    seenRoots.add(root);
+    shadowRoots.add(new WeakRef(root));
+    listenOn(root);
+  };
+  const nativeAttachShadow = Element.prototype.attachShadow;
+  if (nativeAttachShadow) {
+    Element.prototype.attachShadow = function attachShadow() {
+      const root = nativeAttachShadow.apply(this, arguments);
+      try { addRoot(root); } catch (_) { /* ignore */ }
+      return root;
+    };
+  }
+
+  // Find media that never announced itself: elements that were already
+  // playing when the engine was injected into an open tab, autoplaying
+  // elements inside shadow roots, players that never call play() or set the
+  // volume. A deep walk finds open shadow roots that existed before us.
+  const trackFound = (el) => {
+    track(el);
+    if (!el.paused && !el.muted) reportMedia();
+  };
+  function quickScan() {
+    try { document.querySelectorAll('audio,video').forEach(trackFound); } catch (_) { /* ignore */ }
+    for (const ref of shadowRoots) {
+      const root = ref.deref();
+      if (!root) { shadowRoots.delete(ref); continue; }
+      try { root.querySelectorAll('audio,video').forEach(trackFound); } catch (_) { /* ignore */ }
+    }
+  }
+  function deepScan(root) {
+    let all;
+    try { all = root.querySelectorAll('*'); } catch (_) { return; }
+    for (const el of all) {
+      if (el instanceof HTMLMediaElement) trackFound(el);
+      const sr = el.shadowRoot; // open roots only; closed ones come from attachShadow
+      if (sr) { addRoot(sr); deepScan(sr); }
+    }
+  }
+  let lastDeepScan = 0;
+  function scan() {
+    quickScan();
+    const now = Date.now();
+    if (now - lastDeepScan > 2000) {
+      lastDeepScan = now;
+      deepScan(document);
+    }
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', scan, { once: true });
+  } else {
+    scan(); // injected into a tab that was already open
   }
 
   // ---- Web Audio -------------------------------------------------------------
@@ -265,7 +327,11 @@
     const v = Number(msg.level);
     if (!Number.isFinite(v)) return;
     level = Math.min(3, Math.max(0, v));
+    scan();
     applyAll();
+    // A report made before the bridge script was listening (e.g. right after
+    // injection into an open tab) was lost; repeat it now that it's here.
+    if (reportedMedia) post({ type: 'media', limited });
   });
 
   const announce = () => post({ type: 'ready' });
